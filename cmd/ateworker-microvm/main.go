@@ -30,6 +30,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -86,6 +87,10 @@ var (
 	readinessListenAddress = pflag.String("readiness-listen-address", "0.0.0.0:8080", "Address for the HTTP /readyz and /healthz probes")
 	maxActors              = pflag.Int("max-actors", 1000, "How many actors this worker will host at once")
 	usageSampleInterval    = pflag.Duration("usage-sample-interval", time.Minute, "How often the ateworker samples the resource usage of its actors. Each sample writes an ate.actor.usage_sampled record per actor, and GetActiveWorkloadStats serves the latest.")
+
+	// The controller sets this from a WorkerPool's armoriq.io/guest-hook-path
+	// annotation; see guestHookPathFor in atecontroller.
+	guestHookPath = pflag.String("guest-hook-path", "", "Directory inside the guest the kata agent scans for OCI hooks. Empty, the default, leaves guest hooks off.")
 )
 
 // minUsageSampleInterval is the floor of --usage-sample-interval, the same as
@@ -132,6 +137,9 @@ func do(ctx context.Context) error {
 	}
 	if *usageSampleInterval < minUsageSampleInterval {
 		return fmt.Errorf("--usage-sample-interval must be at least %v, got %v", minUsageSampleInterval, *usageSampleInterval)
+	}
+	if err := validateGuestHookPath(*guestHookPath); err != nil {
+		return err
 	}
 	bootID, err := bootid.Read(bootid.Path)
 	if err != nil {
@@ -255,6 +263,11 @@ func do(ctx context.Context) error {
 	}
 	ateworkerService := NewService(*podUID, *chBinary, *guestDebug, *maxActors, tunnel, actorLogger, bootID, families)
 	ateworkerService.throttleMemory = cgroup.PSIEnabled(cgroup.Root)
+	ateworkerService.guestHookPath = *guestHookPath
+	if *guestHookPath != "" {
+		// Logged because a hook that never runs is otherwise silent.
+		slog.InfoContext(ctx, "Guest OCI hooks enabled", slog.String("path", *guestHookPath))
+	}
 	if !ateworkerService.throttleMemory {
 		slog.WarnContext(ctx, "Kernel has no cgroup memory pressure (PSI), so actor cgroups get no memory limit and an actor over its booking can restart the worker")
 	}
@@ -412,6 +425,10 @@ type AteWorkerService struct {
 	guestDebug bool
 	families   actornet.IPFamilies
 
+	// guestHookPath is passed to the kata agent on CreateSandbox. Empty leaves
+	// guest OCI hooks off.
+	guestHookPath string
+
 	// snapshotWrites holds a slot per CH snapshot write in flight, whose page
 	// cache memoryReservedBytes budgets for.
 	snapshotWrites chan struct{}
@@ -510,6 +527,19 @@ func validateRuntimeAssetPaths(actorUID string, actorDirs *ateworkerpb.ActorDirs
 func (s *AteWorkerService) rejectIfDraining() error {
 	if s.shuttingDown.Load() {
 		return apierror.Unavailable("worker draining: not accepting new workloads")
+	}
+	return nil
+}
+
+// validateGuestHookPath accepts an empty path (hooks off) or an absolute,
+// already clean path, so a typo in the pool annotation stops the worker with a
+// clear error instead of leaving the hooks silently off.
+func validateGuestHookPath(p string) error {
+	if p == "" {
+		return nil
+	}
+	if !path.IsAbs(p) || path.Clean(p) != p {
+		return fmt.Errorf("--guest-hook-path must be an absolute, clean path, got %q", p)
 	}
 	return nil
 }

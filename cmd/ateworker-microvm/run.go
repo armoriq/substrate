@@ -853,8 +853,9 @@ func (s *AteWorkerService) startActorContainers(ctx context.Context, ac *agentCo
 	tStart := time.Now()
 	sbCtx, sbCancel := context.WithTimeout(ctx, 20*time.Second)
 	err := ac.CreateSandboxForActor(sbCtx, kata.CreateSandboxOpts{
-		SandboxID: id,
-		Hostname:  ctrs[0].spec.Hostname,
+		SandboxID:     id,
+		Hostname:      ctrs[0].spec.Hostname,
+		GuestHookPath: s.guestHookPath,
 	})
 	sbCancel()
 	if err != nil {

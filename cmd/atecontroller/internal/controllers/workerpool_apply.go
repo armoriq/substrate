@@ -167,6 +167,12 @@ func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, p
 	// gates so the arg is stable and avoids needless rollouts.
 	args = append(args, "--preview="+strings.Join(slices.Sorted(slices.Values(previewGates)), ","))
 
+	// Passed only when the pool opts in, so every other pool keeps the exact
+	// command line of an unpatched worker.
+	if p := guestHookPathFor(wp); p != "" {
+		args = append(args, "--guest-hook-path="+p)
+	}
+
 	containerAC := corev1ac.Container().
 		WithName("worker").
 		WithImage(wp.Spec.WorkerImage).
@@ -731,4 +737,19 @@ func nodeSelectorRequirementToApply(req *corev1.NodeSelectorRequirement) *corev1
 		ac.WithValues(req.Values...)
 	}
 	return ac
+}
+
+// GuestHookPathAnnotation on a WorkerPool's pod template opts the pool's
+// micro-VM sandboxes into guest OCI hooks: the worker asks the kata agent to
+// scan this directory inside the guest. The worker rejects a path that is not
+// absolute and clean.
+const GuestHookPathAnnotation = "armoriq.io/guest-hook-path"
+
+// guestHookPathFor returns the pool's guest hook path, or "" when the pool does
+// not opt in or is not a micro-VM pool (gVisor has no guest kernel to hook).
+func guestHookPathFor(wp *atev1.WorkerPool) string {
+	if wp.Spec.Template == nil || wp.Spec.DefaultSandboxClass() != atev1.SandboxClassMicroVM {
+		return ""
+	}
+	return wp.Spec.Template.Annotations[GuestHookPathAnnotation]
 }
