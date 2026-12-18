@@ -67,3 +67,30 @@ func TestGuestHookPathArg(t *testing.T) {
 		})
 	}
 }
+
+func TestKAPCurrentEpochDirArg(t *testing.T) {
+	const dir = "/var/lib/ate/armoriq/kap-current-epoch"
+	for _, tt := range []struct {
+		name  string
+		class atev1.SandboxClass
+		want  []string
+	}{
+		{"microvm", atev1.SandboxClassMicroVM, []string{"--kap-current-epoch-dir=" + dir}},
+		{"gvisor", atev1.SandboxClassGvisor, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			wp := testWorkerPoolApplyConfig(&atev1.WorkerPoolPodTemplate{Annotations: map[string]string{KAPCurrentEpochDirAnnotation: dir}})
+			wp.Spec.SandboxClasses = []atev1.WorkerPoolSandboxClass{{Name: tt.class}}
+			args := buildDeploymentApplyConfig(wp, workerOTelSettings{}, WorkerPprofSettings{}, installdefaults.SystemNamespace, installdefaults.AteletServiceAccount, installdefaults.RouterServiceAccount, egresspolicy.DNSEgressPolicyEnforceInAtunnel, nil).Spec.Template.Spec.Containers[0].Args
+			var got []string
+			for _, a := range args {
+				if strings.HasPrefix(a, "--kap-current-epoch-dir") || strings.HasPrefix(a, "--guest-hook-path") {
+					got = append(got, a)
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("args = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

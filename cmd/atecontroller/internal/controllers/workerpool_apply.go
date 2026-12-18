@@ -169,8 +169,11 @@ func buildDeploymentApplyConfig(wp *atev1.WorkerPool, otel workerOTelSettings, p
 
 	// Passed only when the pool opts in, so every other pool keeps the exact
 	// command line of an unpatched worker.
-	if p := guestHookPathFor(wp); p != "" {
+	if p := microVMAnnotation(wp, GuestHookPathAnnotation); p != "" {
 		args = append(args, "--guest-hook-path="+p)
+	}
+	if p := microVMAnnotation(wp, KAPCurrentEpochDirAnnotation); p != "" {
+		args = append(args, "--kap-current-epoch-dir="+p)
 	}
 
 	containerAC := corev1ac.Container().
@@ -745,11 +748,17 @@ func nodeSelectorRequirementToApply(req *corev1.NodeSelectorRequirement) *corev1
 // absolute and clean.
 const GuestHookPathAnnotation = "armoriq.io/guest-hook-path"
 
-// guestHookPathFor returns the pool's guest hook path, or "" when the pool does
-// not opt in or is not a micro-VM pool (gVisor has no guest kernel to hook).
-func guestHookPathFor(wp *atev1.WorkerPool) string {
+// KAPCurrentEpochDirAnnotation on a WorkerPool's pod template turns on the
+// restore-time KAP authority check: the worker refuses a restore whose snapshot
+// recorded an older epoch than the one in this node directory. It must be under
+// /var/lib/ate, which the worker pod already mounts.
+const KAPCurrentEpochDirAnnotation = "armoriq.io/kap-current-epoch-dir"
+
+// microVMAnnotation returns the value of an opt-in annotation, or "" when the
+// pool does not set it or is not a micro-VM pool (gVisor has no guest kernel).
+func microVMAnnotation(wp *atev1.WorkerPool, key string) string {
 	if wp.Spec.Template == nil || wp.Spec.DefaultSandboxClass() != atev1.SandboxClassMicroVM {
 		return ""
 	}
-	return wp.Spec.Template.Annotations[GuestHookPathAnnotation]
+	return wp.Spec.Template.Annotations[key]
 }

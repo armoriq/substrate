@@ -91,6 +91,8 @@ var (
 	// The controller sets this from a WorkerPool's armoriq.io/guest-hook-path
 	// annotation; see guestHookPathFor in atecontroller.
 	guestHookPath = pflag.String("guest-hook-path", "", "Directory inside the guest the kata agent scans for OCI hooks. Empty, the default, leaves guest hooks off.")
+	// Set from the armoriq.io/kap-current-epoch-dir annotation; see kapreconcile.go.
+	kapCurrentEpochDir = pflag.String("kap-current-epoch-dir", "", "Node directory, under "+nodepath.BasePath+", holding each KAP igroup's current authority epoch. A restore whose snapshot recorded an older epoch is refused. Empty, the default, turns the check off.")
 )
 
 // minUsageSampleInterval is the floor of --usage-sample-interval, the same as
@@ -139,6 +141,9 @@ func do(ctx context.Context) error {
 		return fmt.Errorf("--usage-sample-interval must be at least %v, got %v", minUsageSampleInterval, *usageSampleInterval)
 	}
 	if err := validateGuestHookPath(*guestHookPath); err != nil {
+		return err
+	}
+	if err := validateKAPCurrentEpochDir(*kapCurrentEpochDir); err != nil {
 		return err
 	}
 	bootID, err := bootid.Read(bootid.Path)
@@ -267,6 +272,10 @@ func do(ctx context.Context) error {
 	if *guestHookPath != "" {
 		// Logged because a hook that never runs is otherwise silent.
 		slog.InfoContext(ctx, "Guest OCI hooks enabled", slog.String("path", *guestHookPath))
+	}
+	ateworkerService.kapCurrentEpochDir = *kapCurrentEpochDir
+	if *kapCurrentEpochDir != "" {
+		slog.InfoContext(ctx, "KAP authority is reconciled at restore", slog.String("current_epoch_dir", *kapCurrentEpochDir))
 	}
 	if !ateworkerService.throttleMemory {
 		slog.WarnContext(ctx, "Kernel has no cgroup memory pressure (PSI), so actor cgroups get no memory limit and an actor over its booking can restart the worker")
@@ -428,6 +437,9 @@ type AteWorkerService struct {
 	// guestHookPath is passed to the kata agent on CreateSandbox. Empty leaves
 	// guest OCI hooks off.
 	guestHookPath string
+	// kapCurrentEpochDir turns on the restore-time KAP authority check. Empty
+	// leaves it off.
+	kapCurrentEpochDir string
 
 	// snapshotWrites holds a slot per CH snapshot write in flight, whose page
 	// cache memoryReservedBytes budgets for.
@@ -540,6 +552,19 @@ func validateGuestHookPath(p string) error {
 	}
 	if !path.IsAbs(p) || path.Clean(p) != p {
 		return fmt.Errorf("--guest-hook-path must be an absolute, clean path, got %q", p)
+	}
+	return nil
+}
+
+// validateKAPCurrentEpochDir accepts an empty path (check off) or an absolute,
+// clean path under the node base path, the only node directory the worker pod
+// mounts.
+func validateKAPCurrentEpochDir(p string) error {
+	if p == "" {
+		return nil
+	}
+	if !path.IsAbs(p) || path.Clean(p) != p || !strings.HasPrefix(p, nodepath.BasePath+"/") {
+		return fmt.Errorf("--kap-current-epoch-dir must be an absolute, clean path under %s, got %q", nodepath.BasePath, p)
 	}
 	return nil
 }

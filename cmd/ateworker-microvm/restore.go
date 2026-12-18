@@ -172,6 +172,11 @@ func (s *AteWorkerService) RestoreWorkload(ctx context.Context, req *ateworkerpb
 		if err := untarDurableVolumes(durableDir, restoreDir, durableVolumeNames(p.containers)); err != nil {
 			return nil, err
 		}
+		// The snapshot's recorded authority is readable now and the guest has
+		// not started, so a superseded snapshot is refused before it executes.
+		if err := reconcileRestoredAuthority(ctx, s.kapCurrentEpochDir, durableDir); err != nil {
+			return nil, err
+		}
 	}
 
 	switch scope := req.GetFidelity(); scope {
