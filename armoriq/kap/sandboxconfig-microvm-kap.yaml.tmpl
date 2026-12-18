@@ -1,0 +1,36 @@
+# microVM SandboxConfig whose guest runs KAP.
+#
+# Cloud Hypervisor and virtiofsd are upstream's v3 assets, unchanged. The guest
+# kernel and rootfs are ArmorIQ's: Kata 4.4.0's kernel config with KAP in the
+# LSM stack, and Kata's substrate rootfs with kap-bind, kap-report and the
+# prestart hook baked in (linux-kap intentd/guest). stage-kap-assets.sh puts
+# them in the asset bucket at these digest-keyed paths.
+#
+# It is not the class default. A WorkerPool opts in with
+#   sandboxClasses: [{name: microvm, configRef: {name: microvm-kap}}]
+# and the armoriq.io/guest-hook-path annotation, without which the kata-agent
+# never runs the hook.
+apiVersion: ate.dev/v1
+kind: SandboxConfig
+metadata:
+  name: microvm-kap
+spec:
+  sandboxClass: microvm
+  defaultVersion: kap1
+  versions:
+  - name: kap1
+    state: Enabled
+    assets:
+      amd64:
+        cloud-hypervisor:
+          url: "${BUCKET_SCHEME}://${ASSET_BUCKET_NAME}/microvm-assets/amd64/417d50ed34c1b7b7ec064c16f0dacb5e14124237ee235dee4d6e08e95fbd6e22"
+          sha256: "417d50ed34c1b7b7ec064c16f0dacb5e14124237ee235dee4d6e08e95fbd6e22"
+        virtiofsd:
+          url: "${BUCKET_SCHEME}://${ASSET_BUCKET_NAME}/microvm-assets/amd64/15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4"
+          sha256: "15b2e72a78cc08a9bd8a6943e89fb69c88cb3cbeb63069efceade835342ac7d4"
+        kata-kernel:
+          url: "${BUCKET_SCHEME}://${ASSET_BUCKET_NAME}/microvm-assets/amd64/${KAP_KERNEL_SHA256}"
+          sha256: "${KAP_KERNEL_SHA256}"
+        kata-image:
+          url: "${BUCKET_SCHEME}://${ASSET_BUCKET_NAME}/microvm-assets/amd64/${KAP_ROOTFS_SHA256}"
+          sha256: "${KAP_ROOTFS_SHA256}"

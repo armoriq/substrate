@@ -1,0 +1,36 @@
+# The counter demo on a microVM pool whose guests run KAP.
+#
+# The two annotations are the opt-in: the first makes the kata-agent run the
+# baked prestart hook, the second makes the worker compare a restored actor's
+# recorded KAP epoch with the host's current one before the guest runs. Files
+# in that host directory are named for the igroup and hold its current epoch.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ate-demo-counter-kap
+---
+apiVersion: ate.dev/v1
+kind: WorkerPool
+metadata:
+  name: counter-kap
+  namespace: ate-demo-counter-kap
+  labels:
+    workload: counter-kap
+spec:
+  replicas: 2
+  sandboxClasses:
+  - name: microvm
+    configRef:
+      name: microvm-kap
+  workerImage: ${WORKER_IMAGE}
+  template:
+    annotations:
+      armoriq.io/guest-hook-path: /usr/share/oci/hooks
+      armoriq.io/kap-current-epoch-dir: /var/lib/ate/kap-epochs
+    resources:
+      limits:
+        cpu: "1"
+        memory: 1Gi
+      requests:
+        cpu: 250m
+        memory: 1Gi

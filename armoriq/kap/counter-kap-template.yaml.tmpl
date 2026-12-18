@@ -1,0 +1,46 @@
+# Each request to / reads /etc/os-release (--validate-existing-file-path), which
+# the grant denies, so every request is one KAP denial: the response says
+# "permission denied" and kap-report delivers the event to the platform.
+#
+# KAP_GRANT is the grant JSON (intentd/guest/mkgrant.py), KAP_REPORT_API_KEY the
+# ArmorIQ API key of the org that minted the grant's intent token.
+metadata:
+  atespace: ate-demo-counter-kap
+  name: counter-kap
+workerSelector:
+  matchLabels:
+    workload: counter-kap
+containers:
+- name: counter
+  image: ${COUNTER_IMAGE}
+  command:
+  - /ko-app/counter
+  - --validate-existing-file-path=/etc/os-release
+  env:
+  - name: KAP_GRANT
+    value: '${KAP_GRANT}'
+  - name: KAP_REPORT_API_KEY
+    value: '${KAP_REPORT_API_KEY}'
+  wakeupProbe:
+    httpGet:
+      path: /readyz
+      port: 80
+    timeoutSeconds: 120
+  volumeMounts:
+  - name: data
+    mountPath: /home/counter
+  # The hook records the bound igroup and epoch here. The grant denies the
+  # workload this path, so it cannot rewrite what the host checks at restore.
+  - name: kap
+    mountPath: /var/kap
+resources:
+  limits:
+    cpuMillicores: 1000
+    memoryBytes: 536870912
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+volumes:
+- name: data
+  durableDir: {}
+- name: kap
+  durableDir: {}
