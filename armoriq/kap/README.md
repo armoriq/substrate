@@ -50,7 +50,7 @@ What each layer stops:
 
 ```bash
 export ATE_IMAGE_REPO=us-central1-docker.pkg.dev/conmap-auto/ate-images
-export ATE_IMAGE_TAG=v1.1.0-armoriq.3
+export ATE_IMAGE_TAG=v1.1.0-armoriq.4
 export ARMORIQ_API_KEY=ak_live_...
 ```
 
@@ -148,11 +148,13 @@ instead. Put the image in a registry the nodes can pull from; the kind script
 runs one at `localhost:5001`:
 
 ```bash
-docker pull "$ATE_IMAGE_REPO/kap-demo-agent:$ATE_IMAGE_TAG"
-docker tag "$ATE_IMAGE_REPO/kap-demo-agent:$ATE_IMAGE_TAG" localhost:5001/kap-demo-agent:demo
-docker push localhost:5001/kap-demo-agent:demo
-AGENT_IMAGE=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5001/kap-demo-agent:demo | grep '^localhost:5001/')
+docker buildx imagetools create -t localhost:5001/kap-demo-agent:demo "$ATE_IMAGE_REPO/kap-demo-agent:$ATE_IMAGE_TAG"
+AGENT_IMAGE=localhost:5001/kap-demo-agent@$(docker buildx imagetools inspect localhost:5001/kap-demo-agent:demo --format '{{.Manifest.Digest}}')
 ```
+
+`imagetools create` copies the whole multi-platform image. A plain `docker
+push` of a pulled image sends only this host's platform, so the digest you
+pulled would not exist in the local registry.
 
 Substrate only accepts images pinned by digest in an ActorTemplate, because
 changing the image would invalidate its snapshots. `AGENT_IMAGE` holds the
@@ -183,7 +185,7 @@ kubectl ate create atespace armoriq-kap-demo
 KAP_GRANT="$(cat grant.json)" AGENT_IMAGE="$AGENT_IMAGE" \
   envsubst '$KAP_GRANT $AGENT_IMAGE' < armoriq/kap/kap-demo-agent/template.yaml.tmpl > template.yaml
 kubectl ate create actor-template -f template.yaml
-kubectl ate get actor-template kap-demo-agent -a armoriq-kap-demo   # wait for a golden snapshot
+kubectl ate get actor-template kap-demo-agent -a armoriq-kap-demo -o yaml   # ready when status shows a goldenTag
 
 kubectl ate create actor agent-1 -a armoriq-kap-demo --template kap-demo-agent
 kubectl ate proxy actor agent-1 -a armoriq-kap-demo
@@ -204,7 +206,8 @@ Open platform.armoriq.ai in the organization the API key belongs to, then open
 Plans and pick "Count visits to the demo service". The Audit tab lists one
 Blocked row per refusal, for example `kap.file:/etc/shadow` and
 `kap.exec:/bin/busybox`. Activity, Audit log shows the same rows for the whole
-org.
+org. The shell attempt also logs a `kap.file:anon_inode:[pidfd]` row:
+Go's `os/exec` opens a pidfd, which the grant's `/` prefix does not cover.
 
 ## Revoking a running agent's authority
 
