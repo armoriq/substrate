@@ -1,6 +1,8 @@
-# Each request to / reads /etc/os-release (--validate-existing-file-path), which
-# the grant denies, so every request is one KAP denial: the response says
-# "permission denied" and kap-report delivers the event to the platform.
+# Each request to / reads /usr/lib/os-release (--validate-existing-file-path),
+# which the grant denies, so every request is one KAP denial: the response says
+# "permission denied" and the event reaches the platform. KAP matches the file
+# actually opened, so the grant names /usr/lib/os-release, not the
+# /etc/os-release symlink to it.
 #
 # KAP_GRANT is the grant JSON (intentd/guest/mkgrant.py). The actor holds no API
 # key: its denials are spooled to the kap volume and the node's kap-forwarder
@@ -16,7 +18,7 @@ containers:
   image: ${COUNTER_IMAGE}
   command:
   - /ko-app/counter
-  - --validate-existing-file-path=/etc/os-release
+  - --validate-existing-file-path=/usr/lib/os-release
   env:
   - name: KAP_GRANT
     value: '${KAP_GRANT}'
