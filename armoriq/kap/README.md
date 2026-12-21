@@ -50,7 +50,7 @@ What each layer stops:
 
 ```bash
 export ATE_IMAGE_REPO=us-central1-docker.pkg.dev/conmap-auto/ate-images
-export ATE_IMAGE_TAG=v1.1.0-armoriq.2
+export ATE_IMAGE_TAG=v1.1.0-armoriq.3
 export ARMORIQ_API_KEY=ak_live_...
 ```
 
@@ -151,7 +151,12 @@ runs one at `localhost:5001`:
 docker pull "$ATE_IMAGE_REPO/kap-demo-agent:$ATE_IMAGE_TAG"
 docker tag "$ATE_IMAGE_REPO/kap-demo-agent:$ATE_IMAGE_TAG" localhost:5001/kap-demo-agent:demo
 docker push localhost:5001/kap-demo-agent:demo
+AGENT_IMAGE=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5001/kap-demo-agent:demo | grep '^localhost:5001/')
 ```
+
+Substrate only accepts images pinned by digest in an ActorTemplate, because
+changing the image would invalidate its snapshots. `AGENT_IMAGE` holds the
+`localhost:5001/kap-demo-agent@sha256:...` reference the next steps use.
 
 ## 8. Capture the plan and build the grant
 
@@ -175,7 +180,7 @@ WORKER_IMAGE="$ATE_IMAGE_REPO/ateworker-microvm:$ATE_IMAGE_TAG" envsubst < armor
 kubectl -n armoriq-kap-demo wait --for=jsonpath='{.status.readyReplicas}'=2 workerpool/kap-demo-agent --timeout=300s
 
 kubectl ate create atespace armoriq-kap-demo
-KAP_GRANT="$(cat grant.json)" AGENT_IMAGE=localhost:5001/kap-demo-agent:demo \
+KAP_GRANT="$(cat grant.json)" AGENT_IMAGE="$AGENT_IMAGE" \
   envsubst '$KAP_GRANT $AGENT_IMAGE' < armoriq/kap/kap-demo-agent/template.yaml.tmpl > template.yaml
 kubectl ate create actor-template -f template.yaml
 kubectl ate get actor-template kap-demo-agent -a armoriq-kap-demo   # wait for a golden snapshot

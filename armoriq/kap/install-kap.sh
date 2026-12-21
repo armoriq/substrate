@@ -20,6 +20,7 @@ IAP_JWKS_URL="${IAP_JWKS_URL:-https://iap.armoriq.ai/.well-known/jwks.json}"
 KAP_REPORT_URL="${KAP_REPORT_URL:-https://api.armoriq.ai/iap/audit/batch}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+kind() { (cd "$ROOT" && hack/kind.sh "$@"); }
 
 echo "== unpack kap-bundle:$ATE_IMAGE_TAG into $DIR"
 bundle="$ATE_IMAGE_REPO/kap-bundle:$ATE_IMAGE_TAG"
@@ -34,7 +35,7 @@ echo "== stage the KAP guest kernel and rootfs, apply microvm-kap"
 KAP_VMLINUX="$DIR/vmlinux" KAP_ROOTFS="$DIR/rootfs.img" KUBE_CONTEXT="$CTX" "$HERE/stage-kap-assets-kind.sh"
 
 echo "== KAP epoch directory on every node"
-for node in $("$ROOT/hack/kind.sh" get nodes --name "$CLUSTER"); do
+for node in $(kind get nodes --name "$CLUSTER"); do
   docker exec "$node" mkdir -p /var/lib/ate/kap-epochs
 done
 
@@ -42,7 +43,7 @@ echo "== kap-forwarder"
 # Kind nodes hold no registry credentials, so load the image from this host.
 report="$ATE_IMAGE_REPO/kap-report:$ATE_IMAGE_TAG"
 docker pull -q "$report" >/dev/null
-"$ROOT/hack/kind.sh" load docker-image "$report" --name "$CLUSTER" >/dev/null
+kind load docker-image "$report" --name "$CLUSTER" >/dev/null
 kubectl --context "$CTX" create namespace armoriq-kap --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
 jwks="$(mktemp)"
 curl -fsS --proto '=https' "$IAP_JWKS_URL" -o "$jwks"
