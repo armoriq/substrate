@@ -15,7 +15,9 @@ refusal shows up on the ArmorIQ platform next to the plan.
    the microVM, a prestart hook inside the guest runs `kap-bind`. It verifies
    the token against the IAP JWKS baked into the guest and checks the grant's
    `plan_hash` against the token's, then binds the workload's processes into
-   an **igroup**. If verification fails, the container does not start.
+   an **igroup**. The guest kernel runs with `kap.default` closed, so if
+   verification fails nothing in the container can start a program and the
+   workload never runs.
 4. From then on the **KAP LSM** in the guest kernel refuses anything outside the
    grant: other binaries, denied files, and the KAP volume where the audit
    spool lives. The binding is part of the guest's memory, so it survives
@@ -34,7 +36,7 @@ What each layer stops:
 | Run a binary the plan did not name (a shell, curl) | KAP `exec` predicate | `permission denied`, Blocked row `exec_predicate_denied` |
 | Read a denied file (`/etc/shadow`, a credentials path) | KAP `file` predicate | `permission denied`, Blocked row `file_predicate_denied` |
 | Write its own audit rows or KAP records | KAP `file` predicate on `/var/kap` | `permission denied`, Blocked row |
-| Start with a forged or edited token | `kap-bind` in the prestart hook | the template never becomes ready |
+| Start with a forged or edited token | `kap-bind`, then the closed default refuses the unbound entrypoint | the golden snapshot fails and the agent never serves |
 | Keep running after the token expires | KAP `kap.expires_at` | everything is refused with `authority_expired` |
 | Resume a snapshot after its authority was raised | worker restore check | the restore is refused |
 
@@ -50,7 +52,7 @@ What each layer stops:
 
 ```bash
 export ATE_IMAGE_REPO=us-central1-docker.pkg.dev/conmap-auto/ate-images
-export ATE_IMAGE_TAG=v1.1.0-armoriq.4
+export ATE_IMAGE_TAG=v1.1.0-armoriq.5
 export ARMORIQ_API_KEY=ak_live_...
 ```
 
