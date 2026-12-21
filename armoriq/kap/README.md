@@ -50,12 +50,15 @@ What each layer stops:
   `us-central1-docker.pkg.dev/conmap-auto/ate-images`. ArmorIQ grants it to
   your Google account. The KAP images are under `kap/` and the Substrate images
   under `substrate/`.
-- The Substrate source at the release tag.
+- The ArmorIQ Substrate source at the release's tag, `kap-<version>`. Upstream
+  Substrate has its own `v0.1.0` tag, which is a different tree without
+  `armoriq/`.
 - An ArmorIQ API key for your organization (platform.armoriq.ai, API keys).
 
 ```bash
 export KAP_REGISTRY=us-central1-docker.pkg.dev/conmap-auto/ate-images
 export ATE_IMAGE_TAG=v0.1.0
+export SUBSTRATE_REF=kap-$ATE_IMAGE_TAG
 export ATE_IMAGE_REPO=$KAP_REGISTRY/substrate
 export KAP_DIR=$HOME/.kap/$ATE_IMAGE_TAG
 export ARMORIQ_API_KEY=ak_live_...
@@ -73,7 +76,7 @@ the login as well as the cluster nodes.
 ## 2. Get the source and create a cluster
 
 ```bash
-git clone --branch "$ATE_IMAGE_TAG" <substrate repository> substrate
+git clone --branch "$SUBSTRATE_REF" <ArmorIQ Substrate repository> substrate
 cd substrate
 hack/create-kind-cluster.sh
 ```
@@ -112,13 +115,15 @@ go install ./cmd/kubectl-ate
 installer. Take the installer out of it and run it from the Substrate checkout:
 
 ```bash
+docker pull -q "$KAP_REGISTRY/kap/kap-release:$ATE_IMAGE_TAG"
 cid=$(docker create "$KAP_REGISTRY/kap/kap-release:$ATE_IMAGE_TAG" /none)
 docker cp "$cid:/kap-install" . && docker rm "$cid"
 ./kap-install --version "$ATE_IMAGE_TAG" --substrate-src .
 ```
 
-The installer finds the Substrate cluster through `kubectl` and unpacks the
-release into `$KAP_DIR`. It pulls the Kata KAP kernel bundle by digest and
+The installer finds the Substrate cluster through `kubectl`, installs into the
+current context, and unpacks the release into `$KAP_DIR`. It refuses a checkout
+that is not the commit the release was built from. It pulls the Kata KAP kernel bundle by digest and
 checks its SHA256SUMS. It then stages the KAP guest kernel and rootfs, applies the
 `microvm-kap` SandboxConfig, creates `/var/lib/ate/kap-epochs` on each node,
 and deploys `kap-forwarder` with your API key in a Secret. The forwarder log
@@ -175,13 +180,26 @@ changing the image would invalidate its snapshots. `AGENT_IMAGE` holds the
 
 For your own agent, build its image on `kap-base` (alpine) or
 `kap-base-debian`, and start it through `kap-launch` in the ActorTemplate as
-`template.yaml.tmpl` does:
+`template.yaml.tmpl` does. Take the base by digest from the release you
+installed, so the agent's `kap-launch` matches the guest:
 
 ```dockerfile
-FROM us-central1-docker.pkg.dev/conmap-auto/ate-images/kap/kap-base:v0.1.0
+ARG KAP_BASE
+FROM ${KAP_BASE}
 COPY agent /app/agent
 CMD ["/app/agent"]
 ```
+
+```bash
+KAP_BASE=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["images"]["kap-base"])' "$KAP_DIR/release.json")
+docker build --build-arg KAP_BASE="$KAP_BASE" -t my-agent .
+```
+
+The repository's `.ko.yaml` builds `kap-demo-agent` on plain alpine, which has
+no `kap-launch`, so a local `ko build` of the sample does not start under this
+template. Use the release's image as above, or build it the way
+`publish-kap.sh` does, with `KO_CONFIG_PATH` pointing at a copy of `.ko.yaml`
+that names `kap-base`.
 
 ## 8. Capture the plan and build the grant
 
