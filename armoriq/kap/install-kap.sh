@@ -48,11 +48,16 @@ echo "== kap-forwarder"
 # Kind nodes hold no registry credentials, so load the image from this host.
 # kind re-serializes what it loads, so a registry digest would not match inside
 # the cluster: pull by whatever KAP_REPORT_IMAGE names, then load that image
-# under a local tag.
-docker pull -q "$KAP_REPORT_IMAGE" >/dev/null
+# under a local tag. The image is multi-platform and kind imports every
+# platform it is handed, so save only the nodes' own.
+plat="linux/$(docker version --format '{{.Server.Arch}}')"
+docker pull -q --platform "$plat" "$KAP_REPORT_IMAGE" >/dev/null
 report="$KAP_REPO/kap-report:kap-install-$ATE_IMAGE_TAG"
 docker tag "$KAP_REPORT_IMAGE" "$report"
-kind load docker-image "$report" --name "$CLUSTER" >/dev/null
+archive="$(mktemp)"
+docker save --platform "$plat" -o "$archive" "$report"
+kind load image-archive "$archive" --name "$CLUSTER" >/dev/null
+rm -f "$archive"
 kubectl --context "$CTX" create namespace armoriq-kap --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
 jwks="$(mktemp)"
 curl -fsS --proto '=https' "$IAP_JWKS_URL" -o "$jwks"
