@@ -37,7 +37,7 @@ What each layer stops:
 | Read a denied file (`/etc/shadow`, a credentials path) | KAP `file` predicate | `permission denied`, Blocked row `file_predicate_denied` |
 | Write its own audit rows or KAP records | KAP `file` predicate on `/var/kap` | `permission denied`, Blocked row |
 | Start with a forged or edited token | `kap-bind`, then the closed default refuses the unbound entrypoint | the golden snapshot fails and the agent never serves |
-| Keep running after the token expires | KAP `kap.expires_at` | everything is refused with `authority_expired` |
+| Keep running after the token expires | KAP `kap.expires_at` | everything is refused, Blocked rows `authority_expired` |
 | Resume a snapshot after its authority was raised | worker restore check | the restore is refused |
 
 ## What you need
@@ -52,7 +52,7 @@ What each layer stops:
 
 ```bash
 export ATE_IMAGE_REPO=us-central1-docker.pkg.dev/conmap-auto/ate-images
-export ATE_IMAGE_TAG=v1.1.0-armoriq.5
+export ATE_IMAGE_TAG=v1.1.0-armoriq.6
 export ARMORIQ_API_KEY=ak_live_...
 ```
 
@@ -208,8 +208,7 @@ Open platform.armoriq.ai in the organization the API key belongs to, then open
 Plans and pick "Count visits to the demo service". The Audit tab lists one
 Blocked row per refusal, for example `kap.file:/etc/shadow` and
 `kap.exec:/bin/busybox`. Activity, Audit log shows the same rows for the whole
-org. The shell attempt also logs a `kap.file:anon_inode:[pidfd]` row:
-Go's `os/exec` opens a pidfd, which the grant's `/` prefix does not cover.
+org.
 
 ## Revoking a running agent's authority
 
