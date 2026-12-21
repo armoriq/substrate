@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
 # Add KAP to a kind cluster that already runs Substrate
-# (ate-setup deploy ate-system). Fetches the kap-bundle image, stages the KAP
-# guest kernel and rootfs, applies the microvm-kap SandboxConfig, prepares the
-# nodes' KAP epoch directory and deploys the kap-forwarder DaemonSet.
+# (ate-setup deploy ate-system). Fetches the Kata KAP kernel bundle, stages the
+# KAP guest kernel and rootfs, applies the microvm-kap SandboxConfig, prepares
+# the nodes' KAP epoch directory and deploys the kap-forwarder DaemonSet.
+# kap-install runs this with the release's digests; it also runs on its own.
 #
-#   ATE_IMAGE_REPO   registry repository the release images come from
-#   ATE_IMAGE_TAG    release tag
-#   ARMORIQ_API_KEY  the org API key the forwarder reports with; it goes
-#                    straight into a Secret and is not written to disk
-#   ARMORIQ_KAP_DIR  where to unpack the bundle (default ./armoriq-kap)
+#   ATE_IMAGE_REPO    the release's Substrate repository (<registry>/substrate)
+#   ATE_IMAGE_TAG     release tag
+#   KAP_KERNEL_IMAGE  kap-kernel-kata (default <registry>/kap/kap-kernel-kata:TAG)
+#   KAP_REPORT_IMAGE  kap-report (default <registry>/kap/kap-report:TAG)
+#   ARMORIQ_API_KEY   the org API key the forwarder reports with; it goes
+#                     straight into a Secret and is not written to disk
+#   ARMORIQ_KAP_DIR   where to unpack the bundle (default ./armoriq-kap)
 set -euo pipefail
 
 : "${ATE_IMAGE_REPO:?set ATE_IMAGE_REPO}" "${ATE_IMAGE_TAG:?set ATE_IMAGE_TAG}"
 : "${ARMORIQ_API_KEY:?set ARMORIQ_API_KEY}"
+KAP_REPO="${ATE_IMAGE_REPO%/substrate}/kap"
+KAP_KERNEL_IMAGE="${KAP_KERNEL_IMAGE:-$KAP_REPO/kap-kernel-kata:$ATE_IMAGE_TAG}"
+KAP_REPORT_IMAGE="${KAP_REPORT_IMAGE:-$KAP_REPO/kap-report:$ATE_IMAGE_TAG}"
 CTX="${KUBE_CONTEXT:-kind-kind}"
 CLUSTER="${KIND_CLUSTER_NAME:-kind}"
 DIR="${ARMORIQ_KAP_DIR:-$PWD/armoriq-kap}"
@@ -22,10 +28,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 kind() { (cd "$ROOT" && hack/kind.sh "$@"); }
 
-echo "== unpack kap-bundle:$ATE_IMAGE_TAG into $DIR"
-bundle="$ATE_IMAGE_REPO/kap-bundle:$ATE_IMAGE_TAG"
-docker pull -q "$bundle" >/dev/null
-cid="$(docker create "$bundle" /none)"
+echo "== unpack $KAP_KERNEL_IMAGE into $DIR"
+docker pull -q --platform linux/amd64 "$KAP_KERNEL_IMAGE" >/dev/null
+cid="$(docker create --platform linux/amd64 "$KAP_KERNEL_IMAGE" /none)"
 trap 'docker rm "$cid" >/dev/null' EXIT
 rm -rf "$DIR" && mkdir -p "$(dirname "$DIR")"
 docker cp "$cid:/kap" "$DIR" >/dev/null
@@ -41,8 +46,12 @@ done
 
 echo "== kap-forwarder"
 # Kind nodes hold no registry credentials, so load the image from this host.
-report="$ATE_IMAGE_REPO/kap-report:$ATE_IMAGE_TAG"
-docker pull -q "$report" >/dev/null
+# kind re-serializes what it loads, so a registry digest would not match inside
+# the cluster: pull by whatever KAP_REPORT_IMAGE names, then load that image
+# under a local tag.
+docker pull -q "$KAP_REPORT_IMAGE" >/dev/null
+report="$KAP_REPO/kap-report:kap-install-$ATE_IMAGE_TAG"
+docker tag "$KAP_REPORT_IMAGE" "$report"
 kind load docker-image "$report" --name "$CLUSTER" >/dev/null
 kubectl --context "$CTX" create namespace armoriq-kap --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
 jwks="$(mktemp)"

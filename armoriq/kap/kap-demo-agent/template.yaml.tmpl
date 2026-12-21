@@ -11,7 +11,10 @@ workerSelector:
 containers:
 - name: agent
   image: ${AGENT_IMAGE}
+  # kap-launch starts the agent only once the hook has bound this container.
   command:
+  - /usr/local/libexec/kap/kap-launch
+  - --
   - /ko-app/kap-demo-agent
   env:
   - name: KAP_GRANT

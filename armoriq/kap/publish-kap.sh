@@ -1,42 +1,36 @@
 #!/usr/bin/env bash
-# Publish the ArmorIQ KAP images next to the Substrate release images:
+# Publishes the Substrate half of a KAP release. linux-kap's
+# intentd/release/publish.sh runs it after the core images exist:
 #
-#   kap-demo-agent  the sample agent (ko, linux/amd64 and linux/arm64)
-#   kap-report      the node forwarder that delivers KAP denials (linux/amd64)
-#   kap-bundle      the guest kernel and rootfs, the forwarder manifest and
-#                   mkgrant.py, in a FROM scratch image users unpack with docker
+#   <registry>/substrate/*          the Substrate release images
+#   <registry>/kap/kap-demo-agent   the sample agent, on kap-base so that
+#                                   kap-launch is there to start it
 #
-#   KO_DOCKER_REPO  registry repository, as for ate-setup publish release-images
-#   VERSION         release tag, the same one the Substrate images carry
-#   KAP_SRC         linux-kap's intentd directory
-#   KAP_VMLINUX     the KAP guest kernel (intentd/guest/build-guest-kernel.sh)
-#   KAP_ROOTFS      the KAP guest rootfs (intentd/guest/bake-guest-rootfs.sh)
+#   REGISTRY        registry root, e.g. us-central1-docker.pkg.dev/conmap-auto/ate-images
+#   VERSION         release tag
+#   KAP_BASE_IMAGE  kap-base from the same release, by digest
+#   SUBSTRATE_REFS  file to write the pushed Substrate image references to
 set -euo pipefail
 
-: "${KO_DOCKER_REPO:?set KO_DOCKER_REPO}" "${VERSION:?set VERSION}"
-: "${KAP_SRC:?set KAP_SRC}" "${KAP_VMLINUX:?set KAP_VMLINUX}" "${KAP_ROOTFS:?set KAP_ROOTFS}"
+: "${REGISTRY:?set REGISTRY}" "${VERSION:?set VERSION}"
+: "${KAP_BASE_IMAGE:?set KAP_BASE_IMAGE}" "${SUBSTRATE_REFS:?set SUBSTRATE_REFS}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-
 cd "$ROOT"
-KO_DOCKER_REPO="$KO_DOCKER_REPO/kap-demo-agent" hack/run-tool.sh ko build --bare \
+
+VERSION="$VERSION" go run ./cmd/ate-setup publish release-images \
+  --ko-docker-repo "$REGISTRY/substrate" | tee "$work/pushed"
+grep '@sha256:' "$work/pushed" >"$SUBSTRATE_REFS" || {
+  echo "ate-setup pushed nothing for $VERSION; publish a new VERSION" >&2
+  exit 1
+}
+
+# ko replaces the base's entrypoint with the app, so the ActorTemplate starts
+# kap-launch explicitly. The repository's .ko.yaml keeps alpine for local
+# builds; the release build points the agent at kap-base instead.
+mkdir -p "$work/ko"
+sed "s|^\(  go.ate.dev/substrate/armoriq/kap/kap-demo-agent:\).*|\1 $KAP_BASE_IMAGE|" .ko.yaml >"$work/ko/.ko.yaml"
+grep -qF "kap-demo-agent: $KAP_BASE_IMAGE" "$work/ko/.ko.yaml"
+KO_CONFIG_PATH="$work/ko" KO_DOCKER_REPO="$REGISTRY/kap/kap-demo-agent" hack/run-tool.sh ko build --bare \
   --tags "$VERSION" --platform linux/amd64,linux/arm64 ./armoriq/kap/kap-demo-agent
-
-(cd "$KAP_SRC" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags=-s \
-  -o "$work/report/kap-report" ./cmd/kap-report)
-cat > "$work/report/Dockerfile" <<'DOCKERFILE'
-FROM gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2
-COPY kap-report /kap-report
-ENTRYPOINT ["/kap-report"]
-DOCKERFILE
-docker buildx build --platform linux/amd64 --push -t "$KO_DOCKER_REPO/kap-report:$VERSION" "$work/report"
-
-mkdir -p "$work/bundle/kap"
-cp "$KAP_VMLINUX" "$work/bundle/kap/vmlinux"
-cp "$KAP_ROOTFS" "$work/bundle/kap/rootfs.img"
-cp "$KAP_SRC/deploy/kap-forwarder.yaml.tmpl" "$KAP_SRC/guest/mkgrant.py" "$work/bundle/kap/"
-(cd "$work/bundle/kap" && sha256sum vmlinux rootfs.img kap-forwarder.yaml.tmpl mkgrant.py > SHA256SUMS)
-printf 'FROM scratch\nCOPY kap /kap\n' > "$work/bundle/Dockerfile"
-docker buildx build --platform linux/amd64 --push -t "$KO_DOCKER_REPO/kap-bundle:$VERSION" "$work/bundle"
-cat "$work/bundle/kap/SHA256SUMS"
