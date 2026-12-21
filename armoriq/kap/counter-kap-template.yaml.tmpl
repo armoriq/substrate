@@ -2,8 +2,9 @@
 # the grant denies, so every request is one KAP denial: the response says
 # "permission denied" and kap-report delivers the event to the platform.
 #
-# KAP_GRANT is the grant JSON (intentd/guest/mkgrant.py), KAP_REPORT_API_KEY the
-# ArmorIQ API key of the org that minted the grant's intent token.
+# KAP_GRANT is the grant JSON (intentd/guest/mkgrant.py). The actor holds no API
+# key: its denials are spooled to the kap volume and the node's kap-forwarder
+# delivers them with the key of the org that minted the grant's intent token.
 metadata:
   atespace: ate-demo-counter-kap
   name: counter-kap
@@ -19,8 +20,6 @@ containers:
   env:
   - name: KAP_GRANT
     value: '${KAP_GRANT}'
-  - name: KAP_REPORT_API_KEY
-    value: '${KAP_REPORT_API_KEY}'
   wakeupProbe:
     httpGet:
       path: /readyz
@@ -29,8 +28,9 @@ containers:
   volumeMounts:
   - name: data
     mountPath: /home/counter
-  # The hook records the bound igroup and epoch here. The grant denies the
-  # workload this path, so it cannot rewrite what the host checks at restore.
+  # The hook records the bound igroup and epoch here and spools denials for
+  # the forwarder. The grant denies the workload this path, so it can neither
+  # rewrite what the host checks at restore nor add rows of its own.
   - name: kap
     mountPath: /var/kap
 resources:
