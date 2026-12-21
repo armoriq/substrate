@@ -17,7 +17,9 @@ refusal shows up on the ArmorIQ platform next to the plan.
    `plan_hash` against the token's, then binds the workload's processes into
    an **igroup**. The guest kernel runs with `kap.default` closed, so if
    verification fails nothing in the container can start a program and the
-   workload never runs.
+   workload never runs. The container's first program is `kap-launch`, from the
+   `kap-base` image your agent is built on: it checks that KAP holds it before
+   it starts the agent.
 4. From then on the **KAP LSM** in the guest kernel refuses anything outside the
    grant: other binaries, denied files, and the KAP volume where the audit
    spool lives. The binding is part of the guest's memory, so it survives
@@ -46,13 +48,16 @@ What each layer stops:
   Python 3.10 or newer.
 - Read access to the ArmorIQ image registry
   `us-central1-docker.pkg.dev/conmap-auto/ate-images`. ArmorIQ grants it to
-  your Google account.
+  your Google account. The KAP images are under `kap/` and the Substrate images
+  under `substrate/`.
 - The Substrate source at the release tag.
 - An ArmorIQ API key for your organization (platform.armoriq.ai, API keys).
 
 ```bash
-export ATE_IMAGE_REPO=us-central1-docker.pkg.dev/conmap-auto/ate-images
-export ATE_IMAGE_TAG=v1.1.0-armoriq.6
+export KAP_REGISTRY=us-central1-docker.pkg.dev/conmap-auto/ate-images
+export ATE_IMAGE_TAG=v0.1.0
+export ATE_IMAGE_REPO=$KAP_REGISTRY/substrate
+export KAP_DIR=$HOME/.kap/$ATE_IMAGE_TAG
 export ARMORIQ_API_KEY=ak_live_...
 ```
 
@@ -103,12 +108,18 @@ go install ./cmd/kubectl-ate
 
 ## 5. Install KAP
 
+`kap-release` names every image of the release by digest and carries the
+installer. Take the installer out of it and run it from the Substrate checkout:
+
 ```bash
-armoriq/kap/install-kap.sh
+cid=$(docker create "$KAP_REGISTRY/kap/kap-release:$ATE_IMAGE_TAG" /none)
+docker cp "$cid:/kap-install" . && docker rm "$cid"
+./kap-install --version "$ATE_IMAGE_TAG" --substrate-src .
 ```
 
-This unpacks the `kap-bundle` image into `./armoriq-kap` and checks its
-SHA256SUMS. It then stages the KAP guest kernel and rootfs, applies the
+The installer finds the Substrate cluster through `kubectl` and unpacks the
+release into `$KAP_DIR`. It pulls the Kata KAP kernel bundle by digest and
+checks its SHA256SUMS. It then stages the KAP guest kernel and rootfs, applies the
 `microvm-kap` SandboxConfig, creates `/var/lib/ate/kap-epochs` on each node,
 and deploys `kap-forwarder` with your API key in a Secret. The forwarder log
 should say it is forwarding to `https://api.armoriq.ai/iap/audit/batch`:
@@ -150,7 +161,7 @@ instead. Put the image in a registry the nodes can pull from; the kind script
 runs one at `localhost:5001`:
 
 ```bash
-docker buildx imagetools create -t localhost:5001/kap-demo-agent:demo "$ATE_IMAGE_REPO/kap-demo-agent:$ATE_IMAGE_TAG"
+docker buildx imagetools create -t localhost:5001/kap-demo-agent:demo "$KAP_REGISTRY/kap/kap-demo-agent:$ATE_IMAGE_TAG"
 AGENT_IMAGE=localhost:5001/kap-demo-agent@$(docker buildx imagetools inspect localhost:5001/kap-demo-agent:demo --format '{{.Manifest.Digest}}')
 ```
 
@@ -162,16 +173,28 @@ Substrate only accepts images pinned by digest in an ActorTemplate, because
 changing the image would invalidate its snapshots. `AGENT_IMAGE` holds the
 `localhost:5001/kap-demo-agent@sha256:...` reference the next steps use.
 
+For your own agent, build its image on `kap-base` (alpine) or
+`kap-base-debian`, and start it through `kap-launch` in the ActorTemplate as
+`template.yaml.tmpl` does:
+
+```dockerfile
+FROM us-central1-docker.pkg.dev/conmap-auto/ate-images/kap/kap-base:v0.1.0
+COPY agent /app/agent
+CMD ["/app/agent"]
+```
+
 ## 8. Capture the plan and build the grant
 
 ```bash
 python3 armoriq/kap/kap-demo-agent/launch.py token.jws
-python3 armoriq-kap/mkgrant.py token.jws kap-demo-agent /ko-app/kap-demo-agent /etc/shadow > grant.json
+python3 "$KAP_DIR/mkgrant.py" token.jws kap-demo-agent /ko-app/kap-demo-agent /etc/shadow > grant.json
 ```
 
 `launch.py` captures the plan "Count visits to the demo service" and prints the
-token's `plan_id`. The plan is now on the platform. The grant allows exec of the
-entrypoint only and opens every file except `/etc/shadow` and `/var/kap`.
+token's `plan_id`. The plan is now on the platform. The grant allows exec of
+`kap-launch` and the entrypoint only, and opens every file except
+`/etc/shadow`, `/var/kap`, `/etc/kap`, securityfs and the KAP canary that
+`kap-launch` checks itself with.
 
 The token's `exp` becomes the igroup's expiry. IAP issues tokens for at most an
 hour, so an actor fails closed an hour after its token was minted; mint a new
