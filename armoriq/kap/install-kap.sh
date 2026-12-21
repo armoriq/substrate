@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Add KAP to a kind cluster that already runs Substrate
+# (ate-setup deploy ate-system). Fetches the kap-bundle image, stages the KAP
+# guest kernel and rootfs, applies the microvm-kap SandboxConfig, prepares the
+# nodes' KAP epoch directory and deploys the kap-forwarder DaemonSet.
+#
+#   ATE_IMAGE_REPO   registry repository the release images come from
+#   ATE_IMAGE_TAG    release tag
+#   ARMORIQ_API_KEY  the org API key the forwarder reports with; it goes
+#                    straight into a Secret and is not written to disk
+#   ARMORIQ_KAP_DIR  where to unpack the bundle (default ./armoriq-kap)
+set -euo pipefail
+
+: "${ATE_IMAGE_REPO:?set ATE_IMAGE_REPO}" "${ATE_IMAGE_TAG:?set ATE_IMAGE_TAG}"
+: "${ARMORIQ_API_KEY:?set ARMORIQ_API_KEY}"
+CTX="${KUBE_CONTEXT:-kind-kind}"
+CLUSTER="${KIND_CLUSTER_NAME:-kind}"
+DIR="${ARMORIQ_KAP_DIR:-$PWD/armoriq-kap}"
+IAP_JWKS_URL="${IAP_JWKS_URL:-https://iap.armoriq.ai/.well-known/jwks.json}"
+KAP_REPORT_URL="${KAP_REPORT_URL:-https://api.armoriq.ai/iap/audit/batch}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+
+echo "== unpack kap-bundle:$ATE_IMAGE_TAG into $DIR"
+bundle="$ATE_IMAGE_REPO/kap-bundle:$ATE_IMAGE_TAG"
+docker pull -q "$bundle" >/dev/null
+cid="$(docker create "$bundle" /none)"
+trap 'docker rm "$cid" >/dev/null' EXIT
+rm -rf "$DIR" && mkdir -p "$(dirname "$DIR")"
+docker cp "$cid:/kap" "$DIR" >/dev/null
+(cd "$DIR" && sha256sum -c SHA256SUMS)
+
+echo "== stage the KAP guest kernel and rootfs, apply microvm-kap"
+KAP_VMLINUX="$DIR/vmlinux" KAP_ROOTFS="$DIR/rootfs.img" KUBE_CONTEXT="$CTX" "$HERE/stage-kap-assets-kind.sh"
+
+echo "== KAP epoch directory on every node"
+for node in $("$ROOT/hack/kind.sh" get nodes --name "$CLUSTER"); do
+  docker exec "$node" mkdir -p /var/lib/ate/kap-epochs
+done
+
+echo "== kap-forwarder"
+# Kind nodes hold no registry credentials, so load the image from this host.
+report="$ATE_IMAGE_REPO/kap-report:$ATE_IMAGE_TAG"
+docker pull -q "$report" >/dev/null
+"$ROOT/hack/kind.sh" load docker-image "$report" --name "$CLUSTER" >/dev/null
+kubectl --context "$CTX" create namespace armoriq-kap --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
+jwks="$(mktemp)"
+curl -fsS --proto '=https' "$IAP_JWKS_URL" -o "$jwks"
+kubectl --context "$CTX" -n armoriq-kap create configmap kap-iap-jwks --from-file=jwks.json="$jwks" \
+  --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
+rm -f "$jwks"
+printf '%s' "$ARMORIQ_API_KEY" | kubectl --context "$CTX" -n armoriq-kap create secret generic kap-report-api-key \
+  --from-file=api-key=/dev/stdin --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
+KAP_REPORT_IMAGE="$report" KAP_REPORT_URL="$KAP_REPORT_URL" \
+  envsubst '$KAP_REPORT_IMAGE $KAP_REPORT_URL' < "$DIR/kap-forwarder.yaml.tmpl" | kubectl --context "$CTX" apply -f -
+kubectl --context "$CTX" -n armoriq-kap rollout restart ds/kap-forwarder >/dev/null
+kubectl --context "$CTX" -n armoriq-kap rollout status ds/kap-forwarder --timeout=180s
+echo "KAP installed. mkgrant.py is in $DIR."

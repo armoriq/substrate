@@ -1,0 +1,41 @@
+# KAP_GRANT is the grant JSON from mkgrant.py: the intent token for this
+# agent's plan plus the kernel predicates built from it. The actor holds no API
+# key. KAP denials are spooled to the "kap" volume and the node's
+# kap-forwarder delivers them with the org's key.
+metadata:
+  atespace: armoriq-kap-demo
+  name: kap-demo-agent
+workerSelector:
+  matchLabels:
+    workload: kap-demo-agent
+containers:
+- name: agent
+  image: ${AGENT_IMAGE}
+  command:
+  - /ko-app/kap-demo-agent
+  env:
+  - name: KAP_GRANT
+    value: '${KAP_GRANT}'
+  wakeupProbe:
+    httpGet:
+      path: /readyz
+      port: 80
+    timeoutSeconds: 120
+  volumeMounts:
+  - name: data
+    mountPath: /home/agent
+  # The hook records the bound igroup and epoch here and spools denials for
+  # the forwarder. The grant denies the workload this path.
+  - name: kap
+    mountPath: /var/kap
+resources:
+  limits:
+    cpuMillicores: 1000
+    memoryBytes: 536870912
+snapshotConfig:
+  preferredFidelity: SNAPSHOT_FIDELITY_MEMORY
+volumes:
+- name: data
+  durableDir: {}
+- name: kap
+  durableDir: {}
