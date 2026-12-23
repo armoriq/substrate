@@ -67,9 +67,21 @@ export KAP_DIR=$HOME/.kap/$ATE_IMAGE_TAG
 export ARMORIQ_API_KEY=ak_live_...
 ```
 
-Docker Hub limits anonymous pulls per IP address. A Substrate install pulls
-about 15 images per node, so `docker login` first if you install often from
-one address.
+Docker Hub limits anonymous pulls per IP address, and a Substrate install
+pulls about 15 images on each node. If you reinstall often from one address
+and pods stop in `ImagePullBackOff` with `toomanyrequests`, sign in to Docker
+Hub on this host and give the nodes the same login before step 2
+(`DOCKERHUB_USER` and `DOCKERHUB_TOKEN` are your Docker Hub user and an access
+token):
+
+```bash
+for node in $(hack/kind.sh get nodes); do
+  for img in ate-idp-server ateapi atecontroller atelet atenet ateworker-gvisor ateworker-microvm \
+             envoy-dataplane kubernetes-secrets objectstore-plugin podcertcontroller; do
+    docker exec "$node" crictl pull --creds "$DOCKERHUB_USER:$DOCKERHUB_TOKEN" "$ATE_IMAGE_REPO/$img:$ATE_IMAGE_TAG"
+  done
+done
+```
 
 ## 1. Get the source and create a cluster
 
@@ -99,7 +111,7 @@ installer. Take the installer out of it and run it from the Substrate checkout:
 ```bash
 docker pull -q "$KAP_REPO/kap-release:$ATE_IMAGE_TAG"
 cid=$(docker create "$KAP_REPO/kap-release:$ATE_IMAGE_TAG" /none)
-docker cp "$cid:/kap-install" . && docker cp "$cid:/cosign.pub" . && docker rm "$cid"
+docker cp "$cid:/kap-install" . && docker rm "$cid"
 ./kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --substrate-src .
 ```
 
@@ -181,7 +193,9 @@ The repository's `.ko.yaml` builds `kap-demo-agent` on plain alpine, which has
 no `kap-launch`, so a local `ko build` of the sample does not start under this
 template. Use the release's image as above, or build it the way
 `publish-kap.sh` does, with `KO_CONFIG_PATH` pointing at a copy of `.ko.yaml`
-that names `kap-base`.
+that names `kap-base`. `publish-kap.sh` builds into ArmorIQ's own build
+registry, which has `kap/` and `substrate/` paths; the Docker Hub copies are
+made from there by digest.
 
 ## 6. Capture the plan and build the grant
 
@@ -248,14 +262,20 @@ suspended, and a refused actor stays failed after the epoch is put back.
 
 ## Check the signatures
 
-Every image of a release on Docker Hub is signed with ArmorIQ's release key.
-`cosign.pub` came out of `kap-release` in step 3. With cosign 3:
+Every image of a release on Docker Hub is signed with ArmorIQ's release key,
+whose public half is `armoriq/kap/cosign.pub` in this repository. Check
+`kap-release` first, because `release.json` inside it names every other image,
+then check those. With cosign 3:
 
 ```bash
+cosign verify --key armoriq/kap/cosign.pub "$KAP_REPO/kap-release:$ATE_IMAGE_TAG" >/dev/null &&
 python3 -c 'import json, sys
 m = json.load(open(sys.argv[1]))
 print("\n".join(list(m["images"].values()) + list(m["substrate"]["images"].values())))' "$KAP_DIR/release.json" |
-  while read -r ref; do cosign verify --key cosign.pub "$ref" >/dev/null && echo "verified $ref"; done
+  while read -r ref; do
+    cosign verify --key armoriq/kap/cosign.pub "$ref" >/dev/null || { echo "NOT VERIFIED: $ref"; exit 1; }
+    echo "verified $ref"
+  done
 ```
 
 `kap-install` does not check signatures itself.

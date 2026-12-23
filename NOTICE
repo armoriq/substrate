@@ -13,4 +13,8 @@ ArmorIQ's changes:
   agents under ArmorIQ KAP on Substrate.
 
 Each changed upstream file carries a "Modified by ArmorIQ" line saying what
-changed.
+changed. These files are new and written by ArmorIQ, and say so:
+
+- cmd/ateworker-microvm/kapreconcile.go and kapreconcile_test.go
+- cmd/ateworker-microvm/guesthook_test.go
+- cmd/atecontroller/internal/controllers/workerpool_guesthook_test.go
