@@ -50,9 +50,11 @@ What each layer stops:
   `us-central1-docker.pkg.dev/conmap-auto/ate-images`. ArmorIQ grants it to
   your Google account. The KAP images are under `kap/` and the Substrate images
   under `substrate/`.
-- The ArmorIQ Substrate source at the release's tag, `kap-<version>`. Upstream
-  Substrate has its own `v0.1.0` tag, which is a different tree without
-  `armoriq/`.
+- Read access to the ArmorIQ Substrate source,
+  `https://github.com/armoriq/substrate`. The repository is private; ArmorIQ
+  grants access to your GitHub account. Check out the release's tag,
+  `kap-<version>`. Upstream Substrate has its own `v0.1.0` tag, which is a
+  different tree without `armoriq/`.
 - An ArmorIQ API key for your organization (platform.armoriq.ai, API keys).
 
 ```bash
@@ -76,7 +78,7 @@ the login as well as the cluster nodes.
 ## 2. Get the source and create a cluster
 
 ```bash
-git clone --branch "$SUBSTRATE_REF" <ArmorIQ Substrate repository> substrate
+git clone --branch "$SUBSTRATE_REF" https://github.com/armoriq/substrate.git substrate
 cd substrate
 hack/create-kind-cluster.sh
 ```
