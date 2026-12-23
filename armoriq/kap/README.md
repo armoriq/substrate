@@ -122,7 +122,9 @@ docker cp "$cid:/kap-install" . && docker rm "$cid"
 
 `kap-install` checks the same signature again before it unpacks the release,
 and stops if the tag now names a different digest. Stop here if `cosign
-verify` fails.
+verify` fails. (Installing from one of ArmorIQ's private copies, which are
+signed without a transparency log entry? See the end of "Check the
+signatures" for the flags.)
 
 The installer finds the Substrate cluster through `kubectl`, installs into the
 current context, and unpacks the release into `$KAP_DIR`. It refuses a checkout
