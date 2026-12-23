@@ -116,7 +116,7 @@ KAP_RELEASE="$KAP_REPO/kap-release@$(docker buildx imagetools inspect "$KAP_REPO
   cosign verify --key armoriq/kap/cosign.pub "$KAP_RELEASE" >/dev/null &&
   echo "signature ok: $KAP_RELEASE" &&
   cid=$(docker create "$KAP_RELEASE" /none) &&
-  docker cp "$cid:/kap-install" . && docker rm "$cid" &&
+  { docker cp "$cid:/kap-install" .; rc=$?; docker rm "$cid" >/dev/null; [ "$rc" -eq 0 ]; } &&
   ./kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --digest "${KAP_RELEASE##*@}" \
     --key armoriq/kap/cosign.pub --substrate-src .
 ```
@@ -124,9 +124,9 @@ KAP_RELEASE="$KAP_REPO/kap-release@$(docker buildx imagetools inspect "$KAP_REPO
 The commands are chained, so if one fails, nothing after it runs. A failed
 `cosign verify` stops the block before the installer is copied out or run.
 `kap-install` checks the same signature again before it unpacks the release,
-and stops if the tag now names a different digest. (Installing from one of ArmorIQ's private copies, which are
-signed without a transparency log entry? See the end of "Check the
-signatures" for the flags.)
+and stops if the tag now names a different digest. Installing from one of
+ArmorIQ's private copies, which are signed without a transparency log entry?
+See the end of "Check the signatures" for the flags.
 
 The installer finds the Substrate cluster through `kubectl`, installs into the
 current context, and unpacks the release into `$KAP_DIR`. It refuses a checkout
@@ -282,14 +282,19 @@ so those are fixed by that check already. To check each of them as well, with
 cosign 3:
 
 ```bash
-python3 -c 'import json, sys
+(
+  python3 -c 'import json, sys
 m = json.load(open(sys.argv[1]))
 print("\n".join(list(m["images"].values()) + list(m["substrate"]["images"].values())))' "$KAP_DIR/release.json" |
-  while read -r ref; do
-    cosign verify --key armoriq/kap/cosign.pub "$ref" >/dev/null || { echo "NOT VERIFIED: $ref"; exit 1; }
-    echo "verified $ref"
-  done
+    while read -r ref; do
+      cosign verify --key armoriq/kap/cosign.pub "$ref" >/dev/null || { echo "NOT VERIFIED: $ref"; exit 1; }
+      echo "verified $ref"
+    done
+)
 ```
+
+The loop runs in a subshell, so the first image that fails stops it without
+closing your shell.
 
 A public release is signed with an entry in the public Sigstore transparency
 log, which these default checks need. ArmorIQ's private copies are signed
@@ -299,10 +304,22 @@ each `cosign verify`, and `--signed-without-log` to `kap-install`.
 ## Kubernetes with Kata
 
 The same release runs agents on a plain Kubernetes cluster with Kata
-Containers from kata-deploy, through a `kata-kap` RuntimeClass. Run
-`kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --key armoriq/kap/cosign.pub
---sandbox kubernetes`
-against that cluster; the guide is `$KAP_DIR/k8s-kata/README.md` once the
+Containers from kata-deploy, through a `kata-kap` RuntimeClass. Set the
+variables from "What you need", point `kubectl` at that cluster, and run this
+from the root of this checkout. It checks `kap-release` and takes the installer
+out of the checked digest, the same way as step 3:
+
+```bash
+KAP_RELEASE="$KAP_REPO/kap-release@$(docker buildx imagetools inspect "$KAP_REPO/kap-release:$ATE_IMAGE_TAG" --format '{{.Manifest.Digest}}')" &&
+  cosign verify --key armoriq/kap/cosign.pub "$KAP_RELEASE" >/dev/null &&
+  echo "signature ok: $KAP_RELEASE" &&
+  cid=$(docker create "$KAP_RELEASE" /none) &&
+  { docker cp "$cid:/kap-install" .; rc=$?; docker rm "$cid" >/dev/null; [ "$rc" -eq 0 ]; } &&
+  ./kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --digest "${KAP_RELEASE##*@}" \
+    --key armoriq/kap/cosign.pub --sandbox kubernetes
+```
+
+The rest of the Kubernetes guide is `$KAP_DIR/k8s-kata/README.md` once the
 release is unpacked.
 
 ## License and source
