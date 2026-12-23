@@ -6,7 +6,8 @@
 #   <registry>/kap/kap-demo-agent   the sample agent, on kap-base so that
 #                                   kap-launch is there to start it
 #
-#   REGISTRY        registry root, e.g. us-central1-docker.pkg.dev/conmap-auto/ate-images
+#   REGISTRY        registry root the release is built into (one with kap/ and
+#                   substrate/ paths)
 #   VERSION         release tag
 #   KAP_BASE_IMAGE  kap-base from the same release, by digest
 #   SUBSTRATE_REFS  file to write the pushed Substrate image references to

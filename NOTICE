@@ -1,0 +1,16 @@
+Agent Substrate, with changes by ArmorIQ
+
+This repository is a copy of Agent Substrate (https://github.com/agent-substrate/substrate),
+licensed under the Apache License 2.0 (see LICENSE), with changes by ArmorIQ.
+
+ArmorIQ's changes:
+
+- Micro-VM workers can run guest OCI hooks, for pools that opt in with the
+  armoriq.io/guest-hook-path annotation (atecontroller, ateworker-microvm).
+- Micro-VM workers refuse to restore a snapshot whose KAP authority epoch is
+  out of date, for pools that opt in with armoriq.io/kap-current-epoch-dir.
+- armoriq/kap: the guide, installer helpers and sample agent for running
+  agents under ArmorIQ KAP on Substrate.
+
+Each changed upstream file carries a "Modified by ArmorIQ" line saying what
+changed.
