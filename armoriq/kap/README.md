@@ -1,7 +1,8 @@
 # Run an agent under ArmorIQ KAP on Substrate
 
 This guide takes you from nothing to an agent running in a Substrate microVM
-whose guest kernel only lets it do what its ArmorIQ intent plan allows. Every
+whose guest kernel is bound to its ArmorIQ intent plan: it can run only the
+programs its grant names and cannot open the files the grant denies. Every
 refusal shows up on the ArmorIQ platform next to the plan.
 
 ## How it fits together
@@ -20,9 +21,10 @@ refusal shows up on the ArmorIQ platform next to the plan.
    workload never runs. The container's first program is `kap-launch`, from the
    `kap-base` image your agent is built on: it checks that KAP holds it before
    it starts the agent.
-4. From then on the **KAP LSM** in the guest kernel refuses anything outside the
-   grant: other binaries, denied files, and the KAP volume where the audit
-   spool lives. The binding is part of the guest's memory, so it survives
+4. From then on the **KAP LSM** in the guest kernel refuses what the grant
+   does not allow: other binaries, denied files, and the KAP volume where the
+   audit spool lives. In this release the grant restricts programs and files
+   only; network and the other kinds of action are allowed. The binding is part of the guest's memory, so it survives
    Substrate's snapshot and restore.
 5. Each refusal is spooled to the actor's `kap` volume. The **kap-forwarder**
    DaemonSet on each node checks the row's intent token against the IAP JWKS
@@ -116,7 +118,7 @@ KAP_RELEASE="$KAP_REPO/kap-release@$(docker buildx imagetools inspect "$KAP_REPO
   cosign verify --key armoriq/kap/cosign.pub "$KAP_RELEASE" >/dev/null &&
   echo "signature ok: $KAP_RELEASE" &&
   cid=$(docker create "$KAP_RELEASE" /none) &&
-  { docker cp "$cid:/kap-install" .; rc=$?; docker rm "$cid" >/dev/null; [ "$rc" -eq 0 ]; } &&
+  { docker cp "$cid:/kap-install" .; rc=$?; docker rm "$cid" >/dev/null && [ "$rc" -eq 0 ]; } &&
   ./kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --digest "${KAP_RELEASE##*@}" \
     --key armoriq/kap/cosign.pub --substrate-src .
 ```
@@ -283,18 +285,19 @@ cosign 3:
 
 ```bash
 (
-  python3 -c 'import json, sys
+  refs=$(python3 -c 'import json, sys
 m = json.load(open(sys.argv[1]))
-print("\n".join(list(m["images"].values()) + list(m["substrate"]["images"].values())))' "$KAP_DIR/release.json" |
-    while read -r ref; do
-      cosign verify --key armoriq/kap/cosign.pub "$ref" >/dev/null || { echo "NOT VERIFIED: $ref"; exit 1; }
-      echo "verified $ref"
-    done
+print("\n".join(list(m["images"].values()) + list(m["substrate"]["images"].values())))' "$KAP_DIR/release.json") || exit 1
+  printf '%s\n' "$refs" | while read -r ref; do
+    cosign verify --key armoriq/kap/cosign.pub "$ref" >/dev/null || { echo "NOT VERIFIED: $ref"; exit 1; }
+    echo "verified $ref"
+  done
 )
 ```
 
 The loop runs in a subshell, so the first image that fails stops it without
-closing your shell.
+closing your shell. If `release.json` cannot be read, it stops before checking
+anything and returns 1.
 
 A public release is signed with an entry in the public Sigstore transparency
 log, which these default checks need. ArmorIQ's private copies are signed
@@ -314,7 +317,7 @@ KAP_RELEASE="$KAP_REPO/kap-release@$(docker buildx imagetools inspect "$KAP_REPO
   cosign verify --key armoriq/kap/cosign.pub "$KAP_RELEASE" >/dev/null &&
   echo "signature ok: $KAP_RELEASE" &&
   cid=$(docker create "$KAP_RELEASE" /none) &&
-  { docker cp "$cid:/kap-install" .; rc=$?; docker rm "$cid" >/dev/null; [ "$rc" -eq 0 ]; } &&
+  { docker cp "$cid:/kap-install" .; rc=$?; docker rm "$cid" >/dev/null && [ "$rc" -eq 0 ]; } &&
   ./kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --digest "${KAP_RELEASE##*@}" \
     --key armoriq/kap/cosign.pub --sandbox kubernetes
 ```
@@ -333,6 +336,9 @@ guest image of the release named in `release.json`.
 
 ## Known limits in this release
 
+- The grant restricts which programs run (`kap-launch` and the entrypoint) and
+  which files open (everything except a deny list). Network and the other
+  kinds of action are allowed in this release.
 - Tokens last at most an hour, so long-lived actors need a fresh token and
   template before then.
 - Nothing publishes epochs to the nodes yet; write them yourself as above.
