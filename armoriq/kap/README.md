@@ -46,36 +46,44 @@ What each layer stops:
 
 - A Linux x86_64 host with KVM (`/dev/kvm`), Docker, `kubectl`, Go 1.27 and
   Python 3.10 or newer.
-- Read access to the ArmorIQ image registry
-  `us-central1-docker.pkg.dev/conmap-auto/ate-images`. ArmorIQ grants it to
-  your Google account. The KAP images are under `kap/` and the Substrate images
-  under `substrate/`.
-- Read access to the ArmorIQ Substrate source,
-  `https://github.com/armoriq/substrate`. The repository is private; ArmorIQ
-  grants access to your GitHub account. Check out the release's tag,
-  `kap-<version>`. Upstream Substrate has its own `v0.1.0` tag, which is a
-  different tree without `armoriq/`.
+- The ArmorIQ Substrate source, `https://github.com/armoriq/substrate`, at the
+  release's tag, `kap-<version>`. Upstream Substrate has its own `v0.1.0` tag,
+  which is a different tree without `armoriq/`.
 - An ArmorIQ API key for your organization (platform.armoriq.ai, API keys).
 
+The release's images are on Docker Hub under `armoriqai`: the KAP images
+(`kap-release`, `kap-bins`, `kap-base`, `kap-base-debian`, `kap-report`,
+`kap-kernel-kata`, `kap-demo-agent`) and the Substrate images built from this
+repository (`ateapi`, `atelet`, `ateworker-microvm` and the rest). Every image
+is named by digest in `kap-release`, and the installer pulls the KAP images by
+those digests.
+
 ```bash
-export KAP_REGISTRY=us-central1-docker.pkg.dev/conmap-auto/ate-images
-export ATE_IMAGE_TAG=v0.1.0
+export KAP_REPO=docker.io/armoriqai
+export ATE_IMAGE_TAG=v0.2.0
 export SUBSTRATE_REF=kap-$ATE_IMAGE_TAG
-export ATE_IMAGE_REPO=$KAP_REGISTRY/substrate
+export ATE_IMAGE_REPO=$KAP_REPO
 export KAP_DIR=$HOME/.kap/$ATE_IMAGE_TAG
 export ARMORIQ_API_KEY=ak_live_...
 ```
 
-## 1. Sign in to the registry
+Docker Hub limits anonymous pulls per IP address, and a Substrate install
+pulls about 15 images on each node. If you reinstall often from one address
+and pods stop in `ImagePullBackOff` with `toomanyrequests`, sign in to Docker
+Hub on this host and give the nodes the same login before step 2
+(`DOCKERHUB_USER` and `DOCKERHUB_TOKEN` are your Docker Hub user and an access
+token):
 
 ```bash
-gcloud auth print-access-token | docker login -u oauth2accesstoken --password-stdin https://us-central1-docker.pkg.dev
+for node in $(hack/kind.sh get nodes); do
+  for img in ate-idp-server ateapi atecontroller atelet atenet ateworker-gvisor ateworker-microvm \
+             envoy-dataplane kubernetes-secrets objectstore-plugin podcertcontroller; do
+    docker exec "$node" crictl pull --creds "$DOCKERHUB_USER:$DOCKERHUB_TOKEN" "$ATE_IMAGE_REPO/$img:$ATE_IMAGE_TAG"
+  done
+done
 ```
 
-`ate-setup` resolves image tags to digests from this machine, so the host needs
-the login as well as the cluster nodes.
-
-## 2. Get the source and create a cluster
+## 1. Get the source and create a cluster
 
 ```bash
 git clone --branch "$SUBSTRATE_REF" https://github.com/armoriq/substrate.git substrate
@@ -85,23 +93,7 @@ hack/create-kind-cluster.sh
 
 The script enables microVM support only when it finds `/dev/kvm`.
 
-## 3. Put the release images on the nodes
-
-Kind nodes carry no registry credentials, so pull the images onto them with
-your token. On GKE, give the node service account read access to the registry
-instead.
-
-```bash
-TOKEN=$(gcloud auth print-access-token)
-for node in $(hack/kind.sh get nodes); do
-  for img in ate-idp-server ateapi atecontroller atelet atenet ateworker-gvisor ateworker-microvm \
-             envoy-dataplane kubernetes-secrets objectstore-plugin podcertcontroller; do
-    docker exec "$node" crictl pull --creds "oauth2accesstoken:$TOKEN" "$ATE_IMAGE_REPO/$img:$ATE_IMAGE_TAG"
-  done
-done
-```
-
-## 4. Install Substrate
+## 2. Install Substrate
 
 ```bash
 export ATE_INSTALL_KIND=true
@@ -111,16 +103,16 @@ go run ./cmd/ate-setup deploy ate-system --image-repo "$ATE_IMAGE_REPO" --image-
 go install ./cmd/kubectl-ate
 ```
 
-## 5. Install KAP
+## 3. Install KAP
 
 `kap-release` names every image of the release by digest and carries the
 installer. Take the installer out of it and run it from the Substrate checkout:
 
 ```bash
-docker pull -q "$KAP_REGISTRY/kap/kap-release:$ATE_IMAGE_TAG"
-cid=$(docker create "$KAP_REGISTRY/kap/kap-release:$ATE_IMAGE_TAG" /none)
+docker pull -q "$KAP_REPO/kap-release:$ATE_IMAGE_TAG"
+cid=$(docker create "$KAP_REPO/kap-release:$ATE_IMAGE_TAG" /none)
 docker cp "$cid:/kap-install" . && docker rm "$cid"
-./kap-install --version "$ATE_IMAGE_TAG" --substrate-src .
+./kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --substrate-src .
 ```
 
 The installer finds the Substrate cluster through `kubectl`, installs into the
@@ -135,7 +127,7 @@ should say it is forwarding to `https://api.armoriq.ai/iap/audit/batch`:
 kubectl -n armoriq-kap logs ds/kap-forwarder
 ```
 
-## 6. Register your agent with ArmorIQ
+## 4. Register your agent with ArmorIQ
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -159,7 +151,7 @@ armoriq register
 
 `armoriq init` writes the same file interactively.
 
-## 7. Bring the agent image
+## 5. Bring the agent image
 
 The sample agent is `kap-demo-agent`. `POST /` counts visits in its data
 volume, which is the work its plan covers. `POST /drift/read-credentials`,
@@ -168,7 +160,7 @@ instead. Put the image in a registry the nodes can pull from; the kind script
 runs one at `localhost:5001`:
 
 ```bash
-docker buildx imagetools create -t localhost:5001/kap-demo-agent:demo "$KAP_REGISTRY/kap/kap-demo-agent:$ATE_IMAGE_TAG"
+docker buildx imagetools create -t localhost:5001/kap-demo-agent:demo "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["images"]["kap-demo-agent"])' "$KAP_DIR/release.json")"
 AGENT_IMAGE=localhost:5001/kap-demo-agent@$(docker buildx imagetools inspect localhost:5001/kap-demo-agent:demo --format '{{.Manifest.Digest}}')
 ```
 
@@ -201,9 +193,11 @@ The repository's `.ko.yaml` builds `kap-demo-agent` on plain alpine, which has
 no `kap-launch`, so a local `ko build` of the sample does not start under this
 template. Use the release's image as above, or build it the way
 `publish-kap.sh` does, with `KO_CONFIG_PATH` pointing at a copy of `.ko.yaml`
-that names `kap-base`.
+that names `kap-base`. `publish-kap.sh` builds into ArmorIQ's own build
+registry, which has `kap/` and `substrate/` paths; the Docker Hub copies are
+made from there by digest.
 
-## 8. Capture the plan and build the grant
+## 6. Capture the plan and build the grant
 
 ```bash
 python3 armoriq/kap/kap-demo-agent/launch.py token.jws
@@ -220,7 +214,7 @@ The token's `exp` becomes the igroup's expiry. IAP issues tokens for at most an
 hour, so an actor fails closed an hour after its token was minted; mint a new
 token and template to keep it working.
 
-## 9. Run the agent
+## 7. Run the agent
 
 ```bash
 WORKER_IMAGE="$ATE_IMAGE_REPO/ateworker-microvm:$ATE_IMAGE_TAG" envsubst < armoriq/kap/kap-demo-agent/pool.yaml.tmpl | kubectl apply -f -
@@ -245,7 +239,7 @@ curl -s -X POST localhost:8000/drift/shell               # 403 ... permission de
 curl -s -X POST localhost:8000/drift/forge-audit         # 403 ... permission denied
 ```
 
-## 10. See it on the platform
+## 8. See it on the platform
 
 Open platform.armoriq.ai in the organization the API key belongs to, then open
 Plans and pick "Count visits to the demo service". The Audit tab lists one
@@ -266,6 +260,43 @@ docker exec kind-control-plane sh -c 'echo 2 > /var/lib/ate/kap-epochs/kap-demo-
 A guest that is running at that moment keeps going until it is next
 suspended, and a refused actor stays failed after the epoch is put back.
 
+## Check the signatures
+
+Every image of a release on Docker Hub is signed with ArmorIQ's release key,
+whose public half is `armoriq/kap/cosign.pub` in this repository. Check
+`kap-release` first, because `release.json` inside it names every other image,
+then check those. With cosign 3:
+
+```bash
+cosign verify --key armoriq/kap/cosign.pub "$KAP_REPO/kap-release:$ATE_IMAGE_TAG" >/dev/null &&
+python3 -c 'import json, sys
+m = json.load(open(sys.argv[1]))
+print("\n".join(list(m["images"].values()) + list(m["substrate"]["images"].values())))' "$KAP_DIR/release.json" |
+  while read -r ref; do
+    cosign verify --key armoriq/kap/cosign.pub "$ref" >/dev/null || { echo "NOT VERIFIED: $ref"; exit 1; }
+    echo "verified $ref"
+  done
+```
+
+`kap-install` does not check signatures itself.
+
+## Kubernetes with Kata
+
+The same release runs agents on a plain Kubernetes cluster with Kata
+Containers from kata-deploy, through a `kata-kap` RuntimeClass. Run
+`kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --sandbox kubernetes`
+against that cluster; the guide is `$KAP_DIR/k8s-kata/README.md` once the
+release is unpacked.
+
+## License and source
+
+Substrate is licensed under the Apache License 2.0 (`LICENSE`). ArmorIQ's
+changes to it are listed in `NOTICE`, and every changed upstream file says what
+changed. The KAP guest kernel in `kap-kernel-kata` is Linux, licensed under the
+GPL version 2; its complete source is attached to this repository's GitHub
+release for the same tag. The guest rootfs is built from Kata Containers'
+guest image of the release named in `release.json`.
+
 ## Known limits in this release
 
 - Tokens last at most an hour, so long-lived actors need a fresh token and
@@ -275,3 +306,5 @@ suspended, and a refused actor stays failed after the epoch is put back.
 - The platform stores the reason code inside the row's error message, not as a
   field of its own.
 - The KAP guest kernel and rootfs are built for amd64 only.
+- Docker Sandboxes is not part of this public release: its kernel and kits
+  are withheld (`release.json` lists them under `withheld`).

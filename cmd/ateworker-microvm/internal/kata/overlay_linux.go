@@ -13,6 +13,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Modified by ArmorIQ in 2026: lets a caller ask the kata agent to run guest OCI hooks.
 
 package kata
 
