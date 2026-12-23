@@ -112,17 +112,19 @@ Resolve the tag to a digest once, check that digest, and take the installer
 out of that same digest:
 
 ```bash
-KAP_RELEASE="$KAP_REPO/kap-release@$(docker buildx imagetools inspect "$KAP_REPO/kap-release:$ATE_IMAGE_TAG" --format '{{.Manifest.Digest}}')"
-cosign verify --key armoriq/kap/cosign.pub "$KAP_RELEASE" >/dev/null && echo "signature ok: $KAP_RELEASE"
-cid=$(docker create "$KAP_RELEASE" /none)
-docker cp "$cid:/kap-install" . && docker rm "$cid"
-./kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --digest "${KAP_RELEASE##*@}" \
-  --key armoriq/kap/cosign.pub --substrate-src .
+KAP_RELEASE="$KAP_REPO/kap-release@$(docker buildx imagetools inspect "$KAP_REPO/kap-release:$ATE_IMAGE_TAG" --format '{{.Manifest.Digest}}')" &&
+  cosign verify --key armoriq/kap/cosign.pub "$KAP_RELEASE" >/dev/null &&
+  echo "signature ok: $KAP_RELEASE" &&
+  cid=$(docker create "$KAP_RELEASE" /none) &&
+  docker cp "$cid:/kap-install" . && docker rm "$cid" &&
+  ./kap-install --version "$ATE_IMAGE_TAG" --repo "$KAP_REPO" --digest "${KAP_RELEASE##*@}" \
+    --key armoriq/kap/cosign.pub --substrate-src .
 ```
 
+The commands are chained, so if one fails, nothing after it runs. A failed
+`cosign verify` stops the block before the installer is copied out or run.
 `kap-install` checks the same signature again before it unpacks the release,
-and stops if the tag now names a different digest. Stop here if `cosign
-verify` fails. (Installing from one of ArmorIQ's private copies, which are
+and stops if the tag now names a different digest. (Installing from one of ArmorIQ's private copies, which are
 signed without a transparency log entry? See the end of "Check the
 signatures" for the flags.)
 
