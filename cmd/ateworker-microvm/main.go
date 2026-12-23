@@ -13,6 +13,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+//
+// Modified by ArmorIQ in 2026: adds the --guest-hook-path and --kap-current-epoch-dir flags.
 
 // Command ateworker-microvm is the kata + cloud-hypervisor micro-VM
 // implementation of the ateworkerpb.Worker service, a peer to cmd/ateworker-gvisor.
